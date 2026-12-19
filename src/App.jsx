@@ -209,6 +209,8 @@ function App() {
   const [dailyHistory, setDailyHistory] = useState([]);
   const [aiMessage, setAiMessage] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
+  // Which coach answered last: 'unknown' (nothing asked yet), 'gemini' (real AI), or 'basic' (built-in tips while the AI is unavailable).
+  const [coachSource, setCoachSource] = useState('unknown');
   const [chatHistory, setChatHistory] = useState([]);
   const [darkMode, setDarkMode] = useState(() => localStorage.getItem('darkMode') === 'true');
 
@@ -673,9 +675,13 @@ function App() {
         // Prior turns only (the backend appends `message` itself); capped to bound token cost.
         history: chatHistory.slice(-10).map(t => ({ role: t.role, text: String(t.text || '').slice(0, 2000) }))
       }, { headers: { Authorization: `Bearer ${token}` } });
-      const reply = res.data.response || generateSmartFallback(userMsg);
+      const aiReply = res.data && res.data.response;
+      setCoachSource(aiReply ? 'gemini' : 'basic');
+      const reply = aiReply || generateSmartFallback(userMsg);
       setChatHistory([...newHistory, { role: 'ai', text: reply }]);
     } catch {
+      // The server answers 503 when Gemini is unavailable; the built-in coach covers it and we say so honestly.
+      setCoachSource('basic');
       setChatHistory([...newHistory, { role: 'ai', text: generateSmartFallback(userMsg) }]);
     }
     setAiLoading(false);
@@ -2475,7 +2481,7 @@ function App() {
                 <div className="coach-avatar">🤖</div>
                 <div>
                   <div className="coach-hero-title">AI Health Coach</div>
-                  <div className="coach-hero-sub">Powered by Gemini AI</div>
+                  <div className="coach-hero-sub">{coachSource === 'basic' ? 'Basic tips mode (AI temporarily unavailable)' : 'Powered by Gemini AI'}</div>
                 </div>
               </div>
               <div className="coach-hero-score">
@@ -2541,7 +2547,7 @@ function App() {
                   <div className="chat-header-avatar">🤖</div>
                   <div>
                     <div className="chat-header-name">AI Coach</div>
-                    <div className="chat-header-status"><span className="chat-status-dot"/>Powered by Gemini</div>
+                    <div className="chat-header-status"><span className="chat-status-dot" style={coachSource === 'basic' ? { background: '#d97706', boxShadow: '0 0 0 3px rgba(217,119,6,.18)' } : undefined}/>{coachSource === 'basic' ? 'Basic tips mode (AI unavailable right now)' : 'Powered by Gemini'}</div>
                   </div>
                 </div>
                 {chatHistory.length > 0 && (
