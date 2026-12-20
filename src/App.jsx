@@ -834,6 +834,33 @@ function App() {
     fetchWater(today);
   };
 
+  // A tab left open past midnight kept showing (and telling the coach) yesterday's date.
+  // If the user is viewing "today" when the day changes, move them to the new today.
+  const knownToday = useRef(toLocalISO());
+  useEffect(() => {
+    const rollOver = () => {
+      const now = toLocalISO();
+      if (now === knownToday.current) return;
+      const wasViewingToday = viewedDate.current === knownToday.current;
+      knownToday.current = now;
+      if (wasViewingToday) {
+        setSelectedDate(now);
+        fetchFoodLogs(now);
+        fetchExerciseLogs(now);
+        fetchWater(now);
+      }
+    };
+    const timer = setInterval(rollOver, 60000);
+    document.addEventListener('visibilitychange', rollOver);
+    window.addEventListener('focus', rollOver);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', rollOver);
+      window.removeEventListener('focus', rollOver);
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const formatDateLabel = (dateStr) => {
     const today = toLocalISO();
     const yesterday = toLocalISO(new Date(Date.now() - 86400000));
