@@ -63,6 +63,25 @@ class FoodResolverTest {
     }
 
     @Test
+    void searchVariantsDropFillerThenBrandAndFlagTheGenericOne() {
+        var v = FoodResolver.variants("burger from McDonald's");
+        assertEquals(3, v.size());
+        assertEquals("burger from McDonald's", v.get(0).query());
+        assertFalse(v.get(0).approximate());
+        assertEquals("burger McDonald's", v.get(1).query());
+        assertFalse(v.get(1).approximate());
+        assertEquals("burger", v.get(2).query());
+        assertTrue(v.get(2).approximate(), "a brand-less match is only the closest one");
+    }
+
+    @Test
+    void aSimpleNameHasOnlyOneVariant() {
+        var v = FoodResolver.variants("banana");
+        assertEquals(1, v.size());
+        assertFalse(v.get(0).approximate());
+    }
+
+    @Test
     void foodsWithoutNutritionDataAreRejected() {
         Map<String, Object> f = new LinkedHashMap<>();
         f.put("name", "Mystery");

@@ -50,6 +50,11 @@ describe('CoachFoodCard', () => {
     expect(screen.queryByRole('button', { name: 'Log it' })).not.toBeInTheDocument();
   });
 
+  test('warns when the match is only the closest one', () => {
+    setup(base({ items: [item({ approximate: true })] }));
+    expect(screen.getByText(/Closest match in the food database/)).toBeInTheDocument();
+  });
+
   test('warns when the portion was guessed', () => {
     setup(base({ items: [item({ portionGuessed: true })] }));
     expect(screen.getByText(/Portion size guessed/)).toBeInTheDocument();

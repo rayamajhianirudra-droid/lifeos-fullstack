@@ -39,24 +39,59 @@ public class FoodResolver {
         List<Map<String, Object>> items = new ArrayList<>();
         List<String> notFound = new ArrayList<>();
         for (FoodMessageParser.Mention m : mentions) {
-            Map<String, Object> food = best(m.query());
-            Map<String, Object> scaled = food == null ? null : scale(food, m.quantity(), m.unit());
+            Match match = best(m.query());
+            Map<String, Object> scaled = match == null ? null : scale(match.food(), m.quantity(), m.unit());
             if (scaled == null) {
                 notFound.add(m.query());
                 continue;
             }
+            scaled.put("approximate", match.approximate());   // true: a simpler search matched, not the exact item
             scaled.put("meal", m.meal());   // may be null; the app picks a default
             items.add(scaled);
         }
         return new Proposal(items, notFound);
     }
 
-    @SuppressWarnings("unchecked")
-    private Map<String, Object> best(String query) {
-        List<Map<String, Object>> found = usda.search(query);
-        if (found != null && !found.isEmpty()) return found.get(0);
-        List<Map<String, Object>> alt = world.search(query);
-        if (alt != null && alt != OpenFoodFactsService.BUSY && !alt.isEmpty()) return alt.get(0);
+    private record Match(Map<String, Object> food, boolean approximate) {}
+
+    /** One way of phrasing the search, and whether a hit on it is only the closest match. */
+    record Variant(String query, boolean approximate) {}
+
+    private static final java.util.Set<String> FILLER = java.util.Set.of(
+            "from", "a", "an", "the", "of", "some", "at", "my", "with", "and", "in");
+
+    /**
+     * Search phrasings, best first: the wording as given; without filler words ("burger from
+     * McDonald's" fails in a database search because of "from"); and, as a last resort, without
+     * the brand, which finds the generic food and is flagged as only the closest match.
+     */
+    static List<Variant> variants(String query) {
+        List<Variant> out = new ArrayList<>();
+        out.add(new Variant(query, false));
+        List<String> words = new ArrayList<>();
+        List<String> noBrand = new ArrayList<>();
+        for (String w : query.trim().split("\\s+")) {
+            if (FILLER.contains(w.toLowerCase(Locale.ROOT))) continue;
+            words.add(w);
+            String lower = w.toLowerCase(Locale.ROOT);
+            if (!(lower.contains("'s") || lower.contains("\u2019s"))) noBrand.add(w);
+        }
+        String stripped = String.join(" ", words);
+        if (!stripped.isBlank() && !stripped.equalsIgnoreCase(query)) out.add(new Variant(stripped, false));
+        String generic = String.join(" ", noBrand);
+        if (!generic.isBlank() && !generic.equalsIgnoreCase(stripped) && !generic.equalsIgnoreCase(query)) {
+            out.add(new Variant(generic, true));
+        }
+        return out;
+    }
+
+    private Match best(String query) {
+        for (Variant v : variants(query)) {
+            List<Map<String, Object>> found = usda.search(v.query());
+            if (found != null && !found.isEmpty()) return new Match(found.get(0), v.approximate());
+            List<Map<String, Object>> alt = world.search(v.query());
+            if (alt != null && alt != OpenFoodFactsService.BUSY && !alt.isEmpty()) return new Match(alt.get(0), v.approximate());
+        }
         return null;
     }
 

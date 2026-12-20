@@ -9,6 +9,7 @@ export default function CoachFoodCard({ proposal, mealCategories, onToggleItem, 
           <div className="coach-food-info">
             <strong>{it.name}</strong>
             <span>{it.quantity !== 1 ? `${it.quantity} × ` : ''}{it.servingLabel} · {Math.round(it.calories)} kcal · {it.protein}g P · {it.carbs}g C · {it.fat}g F</span>
+            {it.approximate && <span className="coach-food-warn">Closest match in the food database, not the exact item. Please check it.</span>}
             {it.portionGuessed && <span className="coach-food-warn">Portion size guessed, please check the amount.</span>}
           </div>
           {!status && (
