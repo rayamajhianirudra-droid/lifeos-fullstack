@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import axios from 'axios';
+import CoachFoodCard from './components/CoachFoodCard';
 import { LineChart, Line, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, ReferenceLine } from 'recharts';
 import './App.css';
 import './AppShell.css';
@@ -653,6 +654,43 @@ function App() {
     }
   };
 
+  const defaultMealForNow = () => {
+    const h = new Date().getHours();
+    return h < 11 ? 'breakfast' : h < 16 ? 'lunch' : h < 21 ? 'dinner' : 'snack';
+  };
+
+  const updateProposal = (idx, patch) =>
+    setChatHistory(prev => prev.map((m, i) => (i === idx && m.proposal ? { ...m, proposal: { ...m.proposal, ...patch } } : m)));
+
+  const toggleProposalItem = (idx, itemIdx) =>
+    setChatHistory(prev => prev.map((m, i) => (i === idx && m.proposal
+      ? { ...m, proposal: { ...m.proposal, items: m.proposal.items.map((it, k) => (k === itemIdx ? { ...it, removed: !it.removed } : it)) } }
+      : m)));
+
+  // Saves the confirmed foods through the same validated endpoint the Food tab uses.
+  const logProposal = async (idx) => {
+    const pr = chatHistory[idx] && chatHistory[idx].proposal;
+    if (!pr || pr.status === 'saving' || pr.status === 'done') return;
+    const keep = pr.items.filter(it => !it.removed);
+    if (keep.length === 0) return;
+    updateProposal(idx, { status: 'saving' });
+    const day = toLocalISO();
+    let failed = 0;
+    for (const it of keep) {
+      try {
+        await axios.post(`${API}/foodlogs`, {
+          foodName: it.name, calories: it.calories, protein: it.protein, carbs: it.carbs, fat: it.fat,
+          mealType: pr.meal, date: day,
+          fdcId: it.fdcId, servingLabel: it.servingLabel, quantity: it.quantity, grams: it.grams,
+        }, { headers: { Authorization: `Bearer ${token}` } });
+      } catch {
+        failed += 1;
+      }
+    }
+    fetchFoodLogs(selectedDate); fetchStreak(); fetchDailyHistory();
+    updateProposal(idx, { status: failed ? 'error' : 'done', failed });
+  };
+
   const askAiCoach = async (override) => {
     // Accept text directly so callers don't race setState (onClick passes an event, ignore it).
     const userMsg = (typeof override === 'string' ? override : aiMessage).trim();
@@ -682,7 +720,16 @@ function App() {
       const aiReply = res.data && res.data.response;
       setCoachSource(aiReply ? 'gemini' : 'basic');
       const reply = aiReply || generateSmartFallback(userMsg);
-      setChatHistory([...newHistory, { role: 'ai', text: reply }]);
+      // Foods the coach found in "I ate ..." messages. Nothing is saved until the person taps Log it.
+      const found = res.data && res.data.foodProposal;
+      const proposal = found && Array.isArray(found.items) && found.items.length > 0
+        ? { items: found.items.slice(0, 5).map(it => ({ ...it, removed: false })),
+            notFound: Array.isArray(found.notFound) ? found.notFound.slice(0, 5) : [],
+            meal: found.items[0].meal || defaultMealForNow(), status: null }
+        : (found && Array.isArray(found.notFound) && found.notFound.length > 0
+            ? { items: [], notFound: found.notFound.slice(0, 5), meal: defaultMealForNow(), status: 'none' }
+            : null);
+      setChatHistory([...newHistory, { role: 'ai', text: reply, ...(proposal ? { proposal } : {}) }]);
     } catch {
       // The server answers 503 when Gemini is unavailable; the built-in coach covers it and we say so honestly.
       setCoachSource('basic');
@@ -2646,6 +2693,12 @@ function App() {
                           {li < msg.text.split('\n').length - 1 && <br/>}
                         </span>
                       ))}
+                      {msg.proposal && (
+                        <CoachFoodCard proposal={msg.proposal} mealCategories={mealCategories}
+                          onToggleItem={k => toggleProposalItem(i, k)}
+                          onMealChange={m => updateProposal(i, { meal: m })}
+                          onLog={() => logProposal(i)} />
+                      )}
                     </div>
                   </div>
                 ))}

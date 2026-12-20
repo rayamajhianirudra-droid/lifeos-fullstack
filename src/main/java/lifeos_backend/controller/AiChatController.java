@@ -4,6 +4,8 @@ import lifeos_backend.model.User;
 import lifeos_backend.repository.UserRepository;
 import lifeos_backend.service.AiInsightService;
 import lifeos_backend.service.CoachContextService;
+import lifeos_backend.service.FoodMessageParser;
+import lifeos_backend.service.FoodResolver;
 import lifeos_backend.service.LogDates;
 import org.springframework.http.HttpStatus;
 import lifeos_backend.service.JwtService;
@@ -12,8 +14,13 @@ import java.time.Duration;
 import java.util.ArrayList;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 @RestController
 @RequestMapping("/api/ai")
@@ -27,6 +34,14 @@ public class AiChatController {
     private final RateLimiter rateLimiter;
     private final CoachContextService coachContextService;
     private final lifeos_backend.service.UsageCounters counters;
+    private final FoodResolver foodResolver;
+
+    /** Food extraction runs beside the coach's reply so it adds no waiting time. */
+    private static final ExecutorService EXTRACT_POOL = Executors.newFixedThreadPool(2, r -> {
+        Thread t = new Thread(r, "food-extract");
+        t.setDaemon(true);
+        return t;
+    });
 
     // Protects the Gemini quota/bill: one account can't burn it for everyone.
     private static final int MAX_CHATS_PER_HOUR = 40;
@@ -38,13 +53,15 @@ public class AiChatController {
                             UserRepository userRepository,
                             RateLimiter rateLimiter,
                             CoachContextService coachContextService,
-                            lifeos_backend.service.UsageCounters counters) {
+                            lifeos_backend.service.UsageCounters counters,
+                            FoodResolver foodResolver) {
         this.aiInsightService = aiInsightService;
         this.jwtService = jwtService;
         this.userRepository = userRepository;
         this.rateLimiter = rateLimiter;
         this.coachContextService = coachContextService;
         this.counters = counters;
+        this.foodResolver = foodResolver;
     }
 
     private Long getUserIdFromToken(String authHeader) {
@@ -68,8 +85,14 @@ public class AiChatController {
 
     public static class ChatResponse {
         public String response;
+        /** Foods the coach found in the message, for the app's confirm card. Null when there are none. */
+        public Map<String, Object> foodProposal;
         public ChatResponse(String response) {
             this.response = response;
+        }
+        public ChatResponse(String response, Map<String, Object> foodProposal) {
+            this.response = response;
+            this.foodProposal = foodProposal;
         }
     }
 
@@ -88,12 +111,17 @@ public class AiChatController {
         }
 
         // Context comes from the database (plus range-checked profile settings), never trusted from the client.
+        String message = truncate(request.message, MAX_MESSAGE_CHARS);
+        CompletableFuture<Map<String, Object>> proposalFuture = FoodMessageParser.looksLikeFoodLog(message)
+                ? CompletableFuture.supplyAsync(() -> buildProposal(message), EXTRACT_POOL)
+                : null;
+
         long t0 = System.currentTimeMillis();
         String context = coachContextService.build(userId, LogDates.resolve(request.date), request.profile);
         long t1 = System.currentTimeMillis();
 
         String reply = aiInsightService.getChatResponse(
-                truncate(request.message, MAX_MESSAGE_CHARS),
+                message,
                 context,
                 cleanHistory(request.history)
         );
@@ -106,7 +134,37 @@ public class AiChatController {
             // Gemini unavailable: the app shows its built-in coach instead of an error-shaped reply.
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(new ChatResponse(null));
         }
-        return ResponseEntity.ok(new ChatResponse(reply));
+        Map<String, Object> proposal = null;
+        if (proposalFuture != null) {
+            try {
+                proposal = proposalFuture.get(6, TimeUnit.SECONDS);
+            } catch (Exception e) {
+                log.info("AI FOOD PROPOSAL: skipped ({})", e.getClass().getSimpleName());
+            }
+        }
+        return ResponseEntity.ok(new ChatResponse(reply, proposal));
+    }
+
+    /**
+     * Finds foods in an "I ate ..." message and looks them up in the nutrition databases.
+     * Returns null when there is nothing to propose. Logs counts only, never the message.
+     * The coach never saves anything: the app saves only when the person taps Log it.
+     */
+    private Map<String, Object> buildProposal(String message) {
+        try {
+            FoodMessageParser.Parsed parsed = FoodMessageParser.parse(aiInsightService.extractFoodMentions(message));
+            if (!parsed.log()) return null;
+            FoodResolver.Proposal p = foodResolver.resolve(parsed.items());
+            log.info("AI FOOD PROPOSAL: found={} notFound={}", p.items().size(), p.notFound().size());
+            if (p.isEmpty()) return null;
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("items", p.items());
+            out.put("notFound", p.notFound());
+            return out;
+        } catch (Exception e) {
+            log.warn("AI FOOD PROPOSAL: failed ({})", e.getClass().getSimpleName());
+            return null;
+        }
     }
 
     private static String truncate(String s, int max) {

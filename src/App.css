@@ -1872,3 +1872,18 @@ body.dark .reminder-row{background:rgba(255,255,255,.04);border-color:rgba(255,2
 .admin-row:last-child{border-bottom:none}
 .admin-food{text-transform:capitalize;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media (max-width:900px){.admin-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.admin-two{grid-template-columns:1fr}}
+
+/* Coach: food card shown under an "I ate ..." reply. Nothing is saved until Log it is tapped. */
+.coach-food-card{margin-top:10px;padding:10px;border:.5px solid var(--color-border);border-radius:var(--radius-md,10px);background:rgba(127,127,127,.08)}
+.coach-food-row{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:6px 0}
+.coach-food-row+.coach-food-row{border-top:.5px solid var(--color-border)}
+.coach-food-row.removed{opacity:.45;text-decoration:line-through}
+.coach-food-info{display:flex;flex-direction:column;gap:2px;min-width:0}
+.coach-food-info span{font-size:12px;opacity:.8}
+.coach-food-x{border:none;background:transparent;color:inherit;font-size:18px;line-height:1;cursor:pointer;padding:0 4px}
+.coach-food-actions{display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap}
+.coach-food-actions select{padding:6px 8px;border-radius:8px;border:.5px solid var(--color-border);background:transparent;color:inherit}
+.coach-food-log{padding:7px 16px;border:none;border-radius:8px;background:#5B4FD4;color:#fff;font-weight:600;cursor:pointer}
+.coach-food-log:disabled{opacity:.5;cursor:not-allowed}
+.coach-food-warn{font-size:12px;opacity:.85;margin:6px 0 0}
+.coach-food-done{font-size:13px;margin:8px 0 0}
