@@ -692,11 +692,23 @@ function App() {
     const firstName = currentUser?.split(' ')[0] || 'champ';
     const hour = new Date().getHours();
 
+    // Casual messages get a human reply first, whatever the day's food log looks like.
+    const text = msg.replace(/[^a-z' ]/g, ' ').replace(/\s+/g, ' ').trim();
+    const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+    if (/^(hi|hey|hello|yo|sup|hola|good (morning|afternoon|evening))( there| coach)?$/.test(text))
+      return pick([`Hey ${firstName}! Good to see you. What's on your mind?`, `Hey! How's your day going so far?`, `Hi ${firstName}! What can I help you with today?`]);
+    if (/(how is it going|how's it going|hows it going|how are you|how r u|what's up|whats up|how have you been|how's your day|hows your day)/.test(text))
+      return pick([`Doing well, thanks for asking! How about you, how's your day going?`, `All good on my end. How are you feeling today?`, `Pretty good! What's going on with you today?`]);
+    if (/^(thanks|thank you|thx|ty|cool|ok|okay|nice|great|awesome)( so much| coach)?$/.test(text))
+      return pick([`Anytime! Let me know if you want to dig into anything else.`, `You got it. I'm here if you need me.`]);
+    if (/(who are you|what are you|what can you do)/.test(text))
+      return `I'm the AI Coach in LifeOS Health. I can chat, answer questions, and help you make sense of your food, workouts and progress. Right now I'm in basic mode, so my answers are simpler than usual.`;
+
     if (totalCalories === 0) {
       const responses = [
-        `${firstName}, you haven't eaten anything today. A coach can't help someone running on empty — go eat something real first. 🍽️`,
-        `Zero calories logged. Are you fasting or just forgetting to log? Either way, I need data to coach you properly.`,
-        `You've consumed nothing today. If that's true, that's not healthy. If you forgot to log — go do it now.`,
+        `${firstName}, I don't see any food logged today yet. Have you eaten? If so, add it and I can give you better advice.`,
+        `Nothing logged today so far. Are you fasting, or just haven't logged yet? Either is fine, I just want to give you advice that fits.`,
+        `No food logged yet today. If you've eaten, add it when you can. If you haven't, make sure you get a proper meal in.`,
       ];
       return responses[Math.floor(Math.random() * responses.length)];
     }
