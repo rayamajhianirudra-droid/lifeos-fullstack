@@ -100,7 +100,8 @@ public class UsdaFoodService {
         } catch (WebClientResponseException e) {
             // Log USDA's status and error code (e.g. API_KEY_INVALID, OVER_RATE_LIMIT),
             // never the key or the user's query.
-            System.out.println("FOOD SEARCH ERROR: USDA " + e.getStatusCode().value() + " " + usdaErrorCode(e));
+            System.out.println("FOOD SEARCH ERROR: USDA " + e.getStatusCode().value() + " " + usdaErrorCode(e)
+                    + " " + errorExcerpt(e));
             return null;
         } catch (Exception e) {
             System.out.println("FOOD SEARCH ERROR: " + e.getClass().getSimpleName() + ": " + e.getMessage());
@@ -112,6 +113,14 @@ public class UsdaFoodService {
         if (v == null) return null;
         String t = v.trim();
         return t.isEmpty() ? null : t;
+    }
+
+    /** First 160 characters of USDA's error text on one line, to show WHY it rejected a request (never the key). */
+    static String errorExcerpt(WebClientResponseException e) {
+        String b = e.getResponseBodyAsString();
+        if (b == null) return "";
+        String t = b.replaceAll("\\s+", " ").trim();
+        return t.length() > 160 ? t.substring(0, 160) : t;
     }
 
     /** Pulls the short error code out of an api.data.gov error body, if present. */

@@ -89,8 +89,11 @@ public class FoodResolver {
         for (Variant v : variants(query)) {
             List<Map<String, Object>> found = usda.search(v.query());
             if (found != null && !found.isEmpty()) return new Match(found.get(0), v.approximate());
+            // Open Food Facts matches any product that mentions the word (a search for "burger" can return
+            // cheese slices), so it is only trusted for the exact wording, never for a simplified search.
+            if (v.approximate()) continue;
             List<Map<String, Object>> alt = world.search(v.query());
-            if (alt != null && alt != OpenFoodFactsService.BUSY && !alt.isEmpty()) return new Match(alt.get(0), v.approximate());
+            if (alt != null && alt != OpenFoodFactsService.BUSY && !alt.isEmpty()) return new Match(alt.get(0), false);
         }
         return null;
     }
