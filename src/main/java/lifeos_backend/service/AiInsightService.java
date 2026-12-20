@@ -208,6 +208,7 @@ public class AiInsightService {
             if (remaining < 2_000) break;   // not enough time left for a useful attempt
             attempts++;
             Duration timeout = Duration.ofMillis(Math.min(PER_CALL_MS, remaining));
+            long callStart = System.currentTimeMillis();
             try {
                 Map<?, ?> response = webClient.post()
                         .uri("/v1beta/models/" + model + ":generateContent")
@@ -222,6 +223,7 @@ public class AiInsightService {
                 if (text != null) {
                     blockedUntilMs = 0;
                     if (attempts > 1) log.info("AI {}: answered by fallback model {}", purpose, model);
+                    log.info("AI {} OK: model={} took {}ms", purpose, model, System.currentTimeMillis() - callStart);
                     return text;
                 }
                 // Reachable but nothing usable (blocked by a safety filter, or cut off).

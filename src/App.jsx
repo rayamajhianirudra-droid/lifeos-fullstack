@@ -209,6 +209,8 @@ function App() {
   const [dailyHistory, setDailyHistory] = useState([]);
   const [aiMessage, setAiMessage] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
+  // True when a coach reply has taken over 6 seconds, so we can say the server may be waking up.
+  const [coachSlow, setCoachSlow] = useState(false);
   // Which coach answered last: 'unknown' (nothing asked yet), 'gemini' (real AI), or 'basic' (built-in tips while the AI is unavailable).
   const [coachSource, setCoachSource] = useState('unknown');
   const [chatHistory, setChatHistory] = useState([]);
@@ -656,6 +658,8 @@ function App() {
     const userMsg = (typeof override === 'string' ? override : aiMessage).trim();
     if (!userMsg || aiLoading) return;
     setAiLoading(true);
+    setCoachSlow(false);
+    const slowTimer = setTimeout(() => setCoachSlow(true), 6000);
     setAiMessage('');
     const newHistory = [...chatHistory, { role: 'user', text: userMsg }];
     setChatHistory(newHistory);
@@ -684,6 +688,8 @@ function App() {
       setCoachSource('basic');
       setChatHistory([...newHistory, { role: 'ai', text: generateSmartFallback(userMsg) }]);
     }
+    clearTimeout(slowTimer);
+    setCoachSlow(false);
     setAiLoading(false);
   };
 
@@ -2621,6 +2627,7 @@ function App() {
                     <div className="chat-ai-avatar">🤖</div>
                     <div className="chat-bubble chat-bubble-ai">
                       <span className="chat-typing"><span/><span/><span/></span>
+                      {coachSlow && <span className="chat-waking" style={{ display: 'block', marginTop: 6, fontSize: 12, opacity: 0.75 }}>Waking up the server, this can take up to a minute...</span>}
                     </div>
                   </div>
                 )}

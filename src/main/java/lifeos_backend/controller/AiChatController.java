@@ -19,6 +19,8 @@ import java.util.Map;
 @RequestMapping("/api/ai")
 public class AiChatController {
 
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(AiChatController.class);
+
     private final AiInsightService aiInsightService;
     private final JwtService jwtService;
     private final UserRepository userRepository;
@@ -86,13 +88,19 @@ public class AiChatController {
         }
 
         // Context comes from the database (plus range-checked profile settings), never trusted from the client.
+        long t0 = System.currentTimeMillis();
         String context = coachContextService.build(userId, LogDates.resolve(request.date), request.profile);
+        long t1 = System.currentTimeMillis();
 
         String reply = aiInsightService.getChatResponse(
                 truncate(request.message, MAX_MESSAGE_CHARS),
                 context,
                 cleanHistory(request.history)
         );
+        long t2 = System.currentTimeMillis();
+        // Timings only: no message text, no user id, no health data.
+        log.info("AI CHAT TIMING: context={}ms gemini={}ms total={}ms answered={}",
+                t1 - t0, t2 - t1, t2 - t0, reply != null);
         counters.coachMessage(reply != null);
         if (reply == null) {
             // Gemini unavailable: the app shows its built-in coach instead of an error-shaped reply.
