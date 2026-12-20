@@ -867,26 +867,29 @@ function App() {
   const handleForgotPassword = async () => {
     try {
       await axios.post(`${API}/auth/forgot-password`, { email: authEmail });
-      setResetMessage('✅ Reset token sent to your email!');
+      setResetMessage('✅ If that email has an account, a 6-digit code is on its way.');
       setResetStep(2);
     } catch { setResetMessage('❌ Something went wrong. Try again.'); }
   };
 
   const handleResetPassword = async () => {
     if (!resetToken || !newPassword) {
-      setResetMessage('❌ Please enter both token and new password.');
+      setResetMessage('❌ Please enter the 6-digit code and a new password.');
       return;
     }
     try {
       const res = await axios.post(`${API}/auth/reset-password`, {
-        token: resetToken, newPassword: newPassword
+        email: authEmail, token: resetToken, newPassword: newPassword
       });
       setResetMessage('✅ ' + res.data + ' You can now sign in!');
       setTimeout(() => {
         setAuthMode('login'); setResetStep(1);
         setResetToken(''); setNewPassword(''); setResetMessage('');
       }, 2000);
-    } catch { setResetMessage('❌ Invalid or expired token.'); }
+    } catch (err) {
+      const data = err.response?.data;
+      setResetMessage('❌ ' + (typeof data === 'string' && data ? data : 'Invalid or expired code.'));
+    }
   };
 
   const logout = () => {
@@ -1527,16 +1530,16 @@ function App() {
             {authMode === 'forgot' ? (
               <>
                 <h2 className="auth-title">Reset Password</h2>
-                <p className="auth-subtitle">{resetStep === 1 ? 'Enter your email to receive a reset token' : 'Enter the token from your email'}</p>
+                <p className="auth-subtitle">{resetStep === 1 ? 'Enter your email to receive a 6-digit reset code' : 'Enter the 6-digit code from your email'}</p>
                 {resetStep === 1 && (<>
                   <div className="input-group"><label>Email</label>
                     <input className="auth-input" placeholder="you@example.com" value={authEmail} onChange={e => setAuthEmail(e.target.value)}/></div>
                   {resetMessage && <p className={resetMessage.startsWith('✅') ? 'auth-success' : 'auth-error'}>{resetMessage}</p>}
-                  <button className="auth-btn" onClick={handleForgotPassword}>Send Reset Token</button>
+                  <button className="auth-btn" onClick={handleForgotPassword}>Send Reset Code</button>
                 </>)}
                 {resetStep === 2 && (<>
-                  <div className="input-group"><label>Reset Token</label>
-                    <input className="auth-input" placeholder="Paste token here" value={resetToken} onChange={e => setResetToken(e.target.value)}/></div>
+                  <div className="input-group"><label>6-digit code</label>
+                    <input className="auth-input" placeholder="123456" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={resetToken} onChange={e => setResetToken(e.target.value.replace(/\D/g, '').slice(0, 6))}/></div>
                   <div className="input-group"><label>New Password</label>
                     <input className="auth-input" type="password" placeholder="••••••••" value={newPassword} onChange={e => setNewPassword(e.target.value)}/></div>
                   {resetMessage && <p className={resetMessage.startsWith('✅') ? 'auth-success' : 'auth-error'}>{resetMessage}</p>}

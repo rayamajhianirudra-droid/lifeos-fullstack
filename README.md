@@ -84,7 +84,7 @@ Frontend and backend live in this one repository:
 
 ## Security
 
-- Passwords hashed with BCrypt; password reset tokens are single use, expire in
+- Passwords hashed with BCrypt; password reset codes (6 digits) are single use, lock after 5 wrong tries, expire in
   15 minutes and are stored only as hashes.
 - JWT signing key comes only from the environment; the app refuses to start without one.
 - Every route except sign-in, sign-up, password reset and `/api/health` requires a

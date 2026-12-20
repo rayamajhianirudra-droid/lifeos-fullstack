@@ -15,7 +15,6 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.UUID;
 
 /**
  * Handles password reset flow for LifeOS Health.
@@ -28,8 +27,10 @@ import java.util.UUID;
  *    enumeration attacks (attacker can't spam to discover registered emails
  *    by timing differences because we return the same message regardless).
  *
- * 2. TOKEN GENERATION
- *    UUID.randomUUID() — 122 bits of entropy. Cryptographically unpredictable.
+ * 2. CODE GENERATION
+ *    A 6-digit code from SecureRandom (about 20 bits). That is short on purpose so it is
+ *    easy to type, so guessing is blocked by item 5b: 5 wrong tries lock the code, a new
+ *    code needs a new email (max 3 per hour), and codes expire after 15 minutes.
  *
  * 3. TOKEN STORAGE
  *    The raw token is NEVER stored. We store a BCrypt hash of the token in
@@ -39,6 +40,11 @@ import java.util.UUID;
  * 4. TOKEN EXPIRY
  *    Tokens expire after 15 minutes (set in PasswordResetToken constructor).
  *    Checked at application level; expired tokens are rejected and deleted.
+ *
+ * 5b. WRONG-GUESS LOCK
+ *    5 wrong codes for one email within 15 minutes invalidate every outstanding code for
+ *    that email. The attacker must request a new one (rate limited, and the owner is
+ *    emailed each time). Counters are in memory (single instance, like RateLimiter).
  *
  * 5. SINGLE USE
  *    Token row is deleted immediately on successful password reset. Cannot
@@ -60,7 +66,7 @@ import java.util.UUID;
  *
  * Endpoints:
  *   POST /api/auth/forgot-password   { "email": "user@example.com" }
- *   POST /api/auth/reset-password    { "token": "uuid", "newPassword": "..." }
+ *   POST /api/auth/reset-password    { "email": "...", "token": "123456", "newPassword": "..." }
  */
 @RestController
 @RequestMapping("/api/auth")
@@ -76,12 +82,26 @@ public class PasswordResetController {
     /** Window in hours for the rate limit check. */
     private static final int RATE_LIMIT_WINDOW_HOURS = 1;
 
+    /** Wrong codes allowed per email before every outstanding code for it is invalidated. */
+    static final int MAX_WRONG_CODES = 5;
+
+    /** Window over which wrong codes are counted (matches the code lifetime). */
+    private static final java.time.Duration WRONG_CODE_WINDOW = java.time.Duration.ofMinutes(15);
+
+    private static final java.security.SecureRandom RANDOM = new java.security.SecureRandom();
+
+    /** A fresh 6-digit code, zero padded ("004217"). */
+    static String newResetCode() {
+        return String.format("%06d", RANDOM.nextInt(1_000_000));
+    }
+
     // -------------------------------------------------------------------------
     // Dependencies
     // -------------------------------------------------------------------------
 
     private final UserRepository userRepository;
     private final PasswordResetTokenRepository tokenRepository;
+    private final lifeos_backend.service.RateLimiter rateLimiter;
     private final BCryptPasswordEncoder encoder = new BCryptPasswordEncoder();
 
     /**
@@ -128,9 +148,11 @@ public class PasswordResetController {
     // -------------------------------------------------------------------------
 
     public PasswordResetController(UserRepository userRepository,
-                                   PasswordResetTokenRepository tokenRepository) {
+                                   PasswordResetTokenRepository tokenRepository,
+                                   lifeos_backend.service.RateLimiter rateLimiter) {
         this.userRepository = userRepository;
         this.tokenRepository = tokenRepository;
+        this.rateLimiter = rateLimiter;
     }
 
     // -------------------------------------------------------------------------
@@ -145,7 +167,7 @@ public class PasswordResetController {
      *   user enumeration).
      * - Enforces rate limit: max 3 requests per email per hour.
      * - Purges any expired tokens from the DB as housekeeping.
-     * - Generates a secure UUID token, stores its BCrypt hash in the DB,
+     * - Generates a 6-digit code, stores its BCrypt hash in the DB,
      *   and sends the raw token to the user's email via Resend.
      */
     @PostMapping("/forgot-password")
@@ -165,21 +187,23 @@ public class PasswordResetController {
         if (recentRequests >= RATE_LIMIT_MAX_REQUESTS) {
             // Return 200 with the same message (don't reveal whether email exists)
             return ResponseEntity.ok(
-                    "If this email exists, a reset link has been sent. " +
+                    "If this email exists, a reset code has been sent. " +
                     "Please check your inbox (and spam folder).");
         }
 
         // Only proceed with email/token work if the user actually exists
         Optional<User> userOpt = userRepository.findByEmail(email);
         if (userOpt.isPresent()) {
-            // Generate raw token — this is what the user enters in the app
-            String rawToken = UUID.randomUUID().toString();
+            // Generate the 6-digit code the user types into the app
+            String rawToken = newResetCode();
 
             // Hash the token before storing — raw token never touches the DB
             String tokenHash = encoder.encode(rawToken);
 
             // Persist the hashed token (expires in 15 min — set in constructor)
             tokenRepository.save(new PasswordResetToken(tokenHash, email));
+            // A new code starts with a clean count of wrong tries
+            rateLimiter.reset(wrongCodeKey(email));
 
             // Send email via Resend REST API
             sendResetEmail(email, rawToken);
@@ -187,7 +211,7 @@ public class PasswordResetController {
 
         // Always return the same message
         return ResponseEntity.ok(
-                "If this email exists, a reset link has been sent. " +
+                "If this email exists, a reset code has been sent. " +
                 "Please check your inbox (and spam folder).");
     }
 
@@ -204,7 +228,7 @@ public class PasswordResetController {
      */
     @PostMapping("/reset-password")
     public ResponseEntity<String> resetPassword(@RequestBody Map<String, String> body) {
-        String rawToken = body.get("token");
+        String rawToken = body.get("token") == null ? null : body.get("token").replaceAll("\\s", "");
         String newPassword = body.get("newPassword");
 
         String emailFromBody = body.get("email");
@@ -217,6 +241,13 @@ public class PasswordResetController {
         if (newPassword == null || newPassword.length() < 8) {
             return ResponseEntity.badRequest()
                     .body("Password must be at least 8 characters.");
+        }
+
+        // Too many wrong codes: invalidate everything for this email, make them ask again.
+        String failKey = wrongCodeKey(emailFromBody);
+        if (rateLimiter.count(failKey, WRONG_CODE_WINDOW) >= MAX_WRONG_CODES) {
+            tokenRepository.deleteByEmail(emailFromBody);
+            return ResponseEntity.badRequest().body("Too many wrong codes. Please request a new code.");
         }
 
         // Find the matching token by BCrypt-comparing the raw token against
@@ -233,20 +264,21 @@ public class PasswordResetController {
         }
 
         if (matched == null) {
-            return ResponseEntity.badRequest().body("Invalid or expired token.");
+            rateLimiter.record(failKey);
+            return ResponseEntity.badRequest().body("Invalid or expired code.");
         }
 
         // Check expiry
         if (matched.isExpired()) {
             tokenRepository.delete(matched);
-            return ResponseEntity.badRequest().body("Invalid or expired token.");
+            return ResponseEntity.badRequest().body("Invalid or expired code.");
         }
 
         // Look up the user by email from the token row
         Optional<User> userOpt = userRepository.findByEmail(matched.getEmail());
         if (userOpt.isEmpty()) {
             tokenRepository.delete(matched);
-            return ResponseEntity.badRequest().body("Invalid or expired token.");
+            return ResponseEntity.badRequest().body("Invalid or expired code.");
         }
 
         // Update password
@@ -256,6 +288,7 @@ public class PasswordResetController {
 
         // Delete ALL tokens for this email — single-use + cleanup
         tokenRepository.deleteByEmail(matched.getEmail());
+        rateLimiter.reset(failKey);
 
         return ResponseEntity.ok("Password reset successful! You can now log in.");
     }
@@ -263,6 +296,10 @@ public class PasswordResetController {
     // -------------------------------------------------------------------------
     // Private helpers
     // -------------------------------------------------------------------------
+
+    private static String wrongCodeKey(String email) {
+        return "reset-wrong:" + email.trim().toLowerCase(java.util.Locale.ROOT);
+    }
 
     /**
      * Sends the password reset email via the Resend REST API.
@@ -279,14 +316,14 @@ public class PasswordResetController {
         Map<String, Object> payload = Map.of(
                 "from", senderOrDefault(resendFrom),
                 "to", List.of(toEmail),
-                "subject", "LifeOS Health — Password Reset Request",
+                "subject", "LifeOS Health: your password reset code",
                 "text",
                 "Hi!\n\n" +
                 "You requested a password reset for your LifeOS Health account.\n\n" +
-                "Your reset token is:\n\n" +
+                "Your 6-digit reset code is:\n\n" +
                 "  " + rawToken + "\n\n" +
-                "Enter this token in the app to reset your password.\n" +
-                "This token expires in 15 minutes.\n\n" +
+                "Enter this code in the app to reset your password.\n" +
+                "This code expires in 15 minutes and can be used once.\n\n" +
                 "If you did not request this, you can safely ignore this email. " +
                 "Your account has not been changed.\n\n" +
                 "— The LifeOS Health Team"
