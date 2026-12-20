@@ -85,6 +85,34 @@ public class AiInsightService {
         }
     }
 
+    /**
+     * Warm-up: the first Gemini call after a restart took about 10 s on the free server (code and
+     * the secure connection load for the first time). Sending one tiny message once the app is
+     * ready pays that cost before a user is waiting. It carries no user data.
+     */
+    @org.springframework.context.event.EventListener(org.springframework.boot.context.event.ApplicationReadyEvent.class)
+    public void warmUpOnStartup() {
+        if (!isConfigured()) return;
+        Thread t = new Thread(this::warmUp, "gemini-warmup");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /** Package-private so tests can call it directly. Never throws. */
+    void warmUp() {
+        if (!isConfigured()) return;
+        try {
+            long start = System.currentTimeMillis();
+            Map<String, Object> body = Map.of(
+                    "contents", List.of(Map.of("role", "user", "parts", List.of(Map.of("text", "Reply with the single word: ready")))),
+                    "generationConfig", Map.of("maxOutputTokens", 256));
+            callGemini(body, "WARMUP", 20_000);
+            log.info("AI: warm-up finished in {}ms", System.currentTimeMillis() - start);
+        } catch (Exception e) {
+            log.warn("AI: warm-up skipped ({})", e.getClass().getSimpleName());
+        }
+    }
+
     /** True when a key is configured (it says nothing about whether Google currently accepts it). */
     public boolean isConfigured() {
         return apiKey != null && !apiKey.isBlank();
