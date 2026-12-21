@@ -85,6 +85,20 @@ public class FoodResolver {
         return out;
     }
 
+    /**
+     * Open Food Facts search returns any product that mentions the words ("banana" can return a
+     * banana-flavoured cookie). Accept a product only when its name IS the food: the same words,
+     * a plural, or the same words followed by a comma ("Bananas, raw").
+     */
+    static boolean nameIsTheFood(String productName, String query) {
+        if (productName == null || query == null) return false;
+        String n = productName.trim().toLowerCase(Locale.ROOT);
+        String q = query.trim().toLowerCase(Locale.ROOT);
+        if (q.isEmpty()) return false;
+        return n.equals(q) || n.equals(q + "s") || n.equals(q + "es")
+                || n.startsWith(q + ",") || n.startsWith(q + "s,") || n.startsWith(q + "es,");
+    }
+
     private Match best(String query) {
         for (Variant v : variants(query)) {
             List<Map<String, Object>> found = usda.search(v.query());
@@ -93,7 +107,11 @@ public class FoodResolver {
             // cheese slices), so it is only trusted for the exact wording, never for a simplified search.
             if (v.approximate()) continue;
             List<Map<String, Object>> alt = world.search(v.query());
-            if (alt != null && alt != OpenFoodFactsService.BUSY && !alt.isEmpty()) return new Match(alt.get(0), false);
+            if (alt != null && alt != OpenFoodFactsService.BUSY) {
+                for (Map<String, Object> cand : alt) {
+                    if (nameIsTheFood(String.valueOf(cand.get("name")), v.query())) return new Match(cand, false);
+                }
+            }
         }
         return null;
     }

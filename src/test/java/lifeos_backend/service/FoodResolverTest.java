@@ -75,6 +75,17 @@ class FoodResolverTest {
     }
 
     @Test
+    void backupDatabaseHitsMustBeTheFoodItselfNotAProductThatMentionsIt() {
+        assertTrue(FoodResolver.nameIsTheFood("Banana", "banana"));
+        assertTrue(FoodResolver.nameIsTheFood("Bananas", "banana"));
+        assertTrue(FoodResolver.nameIsTheFood("Bananas, raw", "banana"));
+        assertFalse(FoodResolver.nameIsTheFood("Gerble - Organic Chocolate Cookie Flavored w/ Banana, 132g", "banana"));
+        assertFalse(FoodResolver.nameIsTheFood("PRESIDENT BURGER CHEDDAR EMMENTAL 12 TRANCHES 200g", "burger"));
+        assertFalse(FoodResolver.nameIsTheFood("Banana chips", "banana"));
+        assertFalse(FoodResolver.nameIsTheFood(null, "banana"));
+    }
+
+    @Test
     void aSimpleNameHasOnlyOneVariant() {
         var v = FoodResolver.variants("banana");
         assertEquals(1, v.size());
